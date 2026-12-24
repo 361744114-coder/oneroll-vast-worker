@@ -38,9 +38,9 @@ python3 -c "import vastai" >/dev/null 2>&1 || pip3 install --no-cache-dir -q vas
 if [[ -n "$CODE_BASE_URL" ]]; then
   BASE="${CODE_BASE_URL%/}"
   echo "[bootstrap] fetching OneRoll worker files from ${BASE} ..."
-  curl -fsSL "${BASE}/model_server.py" -o "${APP_DIR}/model_server.py"
-  curl -fsSL "${BASE}/pyworker.py" -o "${APP_DIR}/pyworker.py"
-  curl -fsSL "${BASE}/start_worker.sh" -o "${APP_DIR}/start_worker.sh"
+  curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors "${BASE}/model_server.py" -o "${APP_DIR}/model_server.py"
+  curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors "${BASE}/pyworker.py" -o "${APP_DIR}/pyworker.py"
+  curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors "${BASE}/start_worker.sh" -o "${APP_DIR}/start_worker.sh"
 fi
 
 for f in model_server.py pyworker.py start_worker.sh; do
