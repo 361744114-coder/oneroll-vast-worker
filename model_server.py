@@ -143,12 +143,16 @@ class WarmLatentSyncRunner:
                 )
                 denoising_unet = denoising_unet.to(dtype=dtype)
 
-                pipeline = LipsyncPipeline(
-                    vae=vae,
-                    audio_encoder=audio_encoder,
-                    denoising_unet=denoising_unet,
-                    scheduler=scheduler,
-                ).to("cuda")
+                init_params = set(inspect.signature(LipsyncPipeline.__init__).parameters.keys())
+                unet_kwarg = "unet" if "unet" in init_params else "denoising_unet"
+                pipeline_kwargs = {
+                    "vae": vae,
+                    "audio_encoder": audio_encoder,
+                    unet_kwarg: denoising_unet,
+                    "scheduler": scheduler,
+                }
+                pipeline = LipsyncPipeline(**pipeline_kwargs).to("cuda")
+                print(f"[warm_runner] initialized LipsyncPipeline using {unet_kwarg}=", flush=True)
 
                 try:
                     from DeepCache import DeepCacheSDHelper  # type: ignore[import-not-found]
@@ -220,6 +224,7 @@ class WarmLatentSyncRunner:
             "width": cfg.data.resolution,
             "height": cfg.data.resolution,
             "mask_image_path": getattr(cfg.data, "mask_image_path", None),
+            "temp_dir": str(video_out.parent / "ls_temp"),
         }
         sig = inspect.signature(self._pipeline.__call__)
         accepted = set(sig.parameters.keys())
@@ -353,6 +358,9 @@ def _run_subprocess_inference(
         guidance=guidance,
         seed=seed,
     )
+    use_dc = steps >= DEEPCACHE_MIN_STEPS
+    if use_dc:
+        cmd_str += " --enable_deepcache"
     cmd = shlex.split(cmd_str)
     proc = subprocess.run(
         cmd,
@@ -366,7 +374,7 @@ def _run_subprocess_inference(
     if proc.returncode != 0 or not video_out.is_file():
         tail = ((proc.stderr or "") + "\n" + (proc.stdout or ""))[-1200:].strip()
         raise RuntimeError(f"LatentSync failed (code={proc.returncode}): {tail}")
-    return {"warm": False, "deepcache": False}
+    return {"warm": False, "deepcache": use_dc}
 
 
 def _run_lipsync(payload: dict) -> dict:
@@ -400,7 +408,8 @@ def _run_lipsync(payload: dict) -> dict:
                     seed=seed,
                 )
             except Exception as warm_exc:
-                print(f"[model_server] warm runner fallback to subprocess: {warm_exc}", flush=True)
+                reason = str(warm_exc)[:240]
+                print(f"[model_server] warm runner fallback to subprocess: {reason}", flush=True)
                 run_meta = _run_subprocess_inference(
                     video_in,
                     audio_in,
@@ -409,6 +418,7 @@ def _run_lipsync(payload: dict) -> dict:
                     guidance=guidance,
                     seed=seed,
                 )
+                run_meta["warm_fallback_reason"] = reason
         else:
             run_meta = _run_subprocess_inference(
                 video_in,
@@ -435,6 +445,8 @@ def _run_lipsync(payload: dict) -> dict:
             "guidance_scale": guidance,
             "seed": seed,
         }
+        if run_meta.get("warm_fallback_reason"):
+            result["warm_fallback_reason"] = run_meta["warm_fallback_reason"]
 
         if output_upload_url:
             _upload_put(output_upload_url, video_out, "video/mp4")
@@ -476,6 +488,7 @@ class Handler(BaseHTTPRequestHandler):
             gpu = _check_gpu()
             with _STATS_LOCK:
                 stats = dict(_STATS)
+                stats["warm_error"] = _WARM_RUNNER._init_error
             code = 200 if ready else 503
             self._send_json(
                 code,
