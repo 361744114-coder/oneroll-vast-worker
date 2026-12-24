@@ -41,7 +41,7 @@ RUN git clone --depth 1 https://github.com/bytedance/LatentSync.git /opt/LatentS
     && grep -viE '^(--extra-index-url|torch|torchvision|torchaudio|onnxruntime|protobuf|mediapipe|huggingface-hub|gradio)([=<>!~ ]|$)' /opt/LatentSync/requirements.txt > /tmp/ls_req.txt \
     && pip3 install --no-cache-dir -r /tmp/ls_req.txt \
     && pip3 install --no-cache-dir mediapipe==0.10.21 onnxruntime-gpu==1.21.0 decord DeepCache kornia \
-    && pip3 install --no-cache-dir --force-reinstall --no-deps protobuf==4.25.8 numpy==1.26.4 \
+    && pip3 install --no-cache-dir --force-reinstall --no-deps onnx==1.16.2 protobuf==4.25.8 numpy==1.26.4 \
     && rm -f /tmp/ls_req.txt
 
 COPY patch_latentsync.py model_server.py pyworker.py start_worker.sh /app/
