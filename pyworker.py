@@ -18,6 +18,7 @@ from vastai import (  # type: ignore[import-not-found]
 MODEL_SERVER_URL = os.environ.get("MODEL_SERVER_URL", "http://127.0.0.1")
 MODEL_SERVER_PORT = int(os.environ.get("MODEL_SERVER_PORT", "8000"))
 MODEL_LOG_FILE = os.environ.get("MODEL_LOG_FILE", "/var/log/oneroll_model_server.log")
+os.environ.setdefault("WORKER_PORT", "3000")
 
 
 def _lipsync_workload(payload: dict) -> float:

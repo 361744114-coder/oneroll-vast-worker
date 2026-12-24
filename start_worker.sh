@@ -4,6 +4,7 @@ set -euo pipefail
 export MODEL_SERVER_HOST="${MODEL_SERVER_HOST:-127.0.0.1}"
 export MODEL_SERVER_PORT="${MODEL_SERVER_PORT:-8000}"
 export MODEL_LOG_FILE="${MODEL_LOG_FILE:-/var/log/oneroll_model_server.log}"
+export WORKER_PORT="${WORKER_PORT:-3000}"
 export USE_PYWORKER="${USE_PYWORKER:-1}"
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
