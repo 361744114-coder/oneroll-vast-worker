@@ -59,10 +59,17 @@ if [[ "$INSTALL_LATENTSYNC" == "1" && ! -d "$LATENTSYNC_DIR" ]]; then
   pip3 install --no-cache-dir -r "${LATENTSYNC_DIR}/requirements.txt"
 fi
 
-if [[ -n "${LATENTSYNC_CKPT_URL:-}" && ! -f "${LATENTSYNC_DIR}/checkpoints/latentsync_unet.pt" ]]; then
-  echo "[bootstrap] downloading LatentSync checkpoint ..."
+if [[ "$INSTALL_LATENTSYNC" == "1" && ! -f "${LATENTSYNC_DIR}/checkpoints/latentsync_unet.pt" ]]; then
   mkdir -p "${LATENTSYNC_DIR}/checkpoints"
-  curl -fsSL "$LATENTSYNC_CKPT_URL" -o "${LATENTSYNC_DIR}/checkpoints/latentsync_unet.pt"
+  if [[ -n "${LATENTSYNC_CKPT_URL:-}" ]]; then
+    echo "[bootstrap] downloading LatentSync checkpoint from custom URL ..."
+    curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors "$LATENTSYNC_CKPT_URL" -o "${LATENTSYNC_DIR}/checkpoints/latentsync_unet.pt"
+  else
+    HF_REPO="${LATENTSYNC_HF_REPO:-ByteDance/LatentSync-1.5}"
+    echo "[bootstrap] downloading LatentSync checkpoints from HuggingFace (${HF_REPO}) ..."
+    python3 -c "import huggingface_hub" >/dev/null 2>&1 || pip3 install --no-cache-dir -q huggingface_hub
+    python3 -c "from huggingface_hub import snapshot_download; snapshot_download(repo_id='${HF_REPO}', local_dir='${LATENTSYNC_DIR}/checkpoints', allow_patterns=['latentsync_unet.pt', 'whisper/*', 'config.json'])"
+  fi
 fi
 
 echo "[bootstrap] launching start_worker.sh (ONEROLL_VAST_MOCK=${ONEROLL_VAST_MOCK}) ..."

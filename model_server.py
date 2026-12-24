@@ -34,6 +34,7 @@ DEFAULT_CMD_TEMPLATE = (
     "--inference_ckpt_path checkpoints/latentsync_unet.pt "
     "--inference_steps {steps} "
     "--guidance_scale {guidance} "
+    "--seed {seed} "
     "--video_path {video} "
     "--audio_path {audio} "
     "--video_out_path {output}"
