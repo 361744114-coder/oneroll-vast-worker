@@ -31,15 +31,23 @@ def _lipsync_workload(payload: dict) -> float:
 def build_config() -> WorkerConfig:
     handlers = [
         HandlerConfig(
+            route="/api/warmup",
+            allow_parallel_requests=True,
+            workload_calculator=lambda _payload: 1.0,
+            benchmark_config=BenchmarkConfig(
+                # Vast.ai SDK 在 runs=0 或缺少 dataset 时会触发 UnboundLocalError('test_data')，
+                # 用 1ms 的轻量 /api/warmup 跑 1 次即可瞬间通过压测并进入 Ready 状态。
+                dataset=[{"warmup": True}],
+                runs=1,
+                concurrency=1,
+            ),
+        ),
+        HandlerConfig(
             route="/api/lipsync",
             healthcheck="/health",
             allow_parallel_requests=False,
             max_queue_time=300.0,
             workload_calculator=_lipsync_workload,
-            benchmark_config=BenchmarkConfig(
-                # 默认跳过启动期合成压测，避免每次冷启动额外计费
-                runs=0,
-            ),
         ),
     ]
 

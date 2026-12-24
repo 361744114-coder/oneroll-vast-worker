@@ -257,6 +257,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         path = self.path.split("?", 1)[0]
+        if path == "/api/warmup":
+            ready, reason = _check_ready()
+            self._send_json(200 if ready else 503, {"ok": ready, "status": "healthy" if ready else "loading", "reason": reason})
+            return
         if path != "/api/lipsync":
             self._send_json(404, {"ok": False, "error": f"not found: {path}"})
             return
