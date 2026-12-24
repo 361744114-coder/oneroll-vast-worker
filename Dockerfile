@@ -1,6 +1,8 @@
-# OneRoll Digital Human (LatentSync 1.5) - Vast.ai Serverless RTX 4090 极速冷启正式镜像
-# 使用 Launch Mode = Docker ENTRYPOINT，彻底跳过 Vast.ai 现场重打包 SSH 层（省 5-8 分钟）
-# 以及运行时 apt / git clone / pip install（省 2-3 分钟）。
+# OneRoll Digital Human (LatentSync 1.5) - Vast.ai Serverless RTX 4090 v4 极速镜像
+# 包含：
+# - Launch Mode = Docker ENTRYPOINT（跳过 SSH 重打包）
+# - 构建期预烘焙 InsightFace buffalo_l (det_10g.onnx + 2d106det.onnx) 消除首单 +587MB 现下耗时
+# - patch_latentsync.py v4 全套 5090 移植加速补丁（GPU 紧致 ROI、两段 FP16、decord 跳过重编码、流式单次 ffmpeg 管道、ImageProcessor 常驻缓存）
 
 FROM pytorch/pytorch:2.4.1-cuda12.1-cudnn9-runtime
 
@@ -44,11 +46,14 @@ RUN git clone --depth 1 https://github.com/bytedance/LatentSync.git /opt/LatentS
     && pip3 install --no-cache-dir --force-reinstall --no-deps onnx==1.16.2 protobuf==4.25.8 numpy==1.26.4 \
     && rm -f /tmp/ls_req.txt
 
+# 3) 构建期预下载 InsightFace buffalo_l（detection + landmark_2d_106），消除首单现下 +587MB 耗时
+RUN cd /opt/LatentSync && python3 -c "from insightface.app import FaceAnalysis; app = FaceAnalysis(allowed_modules=['detection', 'landmark_2d_106'], root='checkpoints/auxiliary', providers=['CPUExecutionProvider']); import pathlib; base = pathlib.Path('checkpoints/auxiliary/models/buffalo_l'); assert (base / 'det_10g.onnx').is_file() and (base / '2d106det.onnx').is_file(), f'missing buffalo_l in {base}'; print('BUFFALO_L_OK', [p.name for p in base.glob('*.onnx')])"
+
 COPY patch_latentsync.py model_server.py pyworker.py start_worker.sh /app/
 RUN python3 /app/patch_latentsync.py \
     && sed -i 's/\r$//' /app/start_worker.sh \
     && chmod +x /app/start_worker.sh \
-    && python3 -c "import torch, onnxruntime, insightface, mediapipe, diffusers, transformers, decord, vastai; print('IMPORTS_OK torch=', torch.__version__, 'ort=', onnxruntime.__version__)"
+    && PYTHONPATH=/opt/LatentSync python3 -c "import numpy as np, torch, onnxruntime, insightface, mediapipe, diffusers, transformers, decord, vastai; from latentsync.utils.affine_transform import AlignRestore; from latentsync.utils.util import read_video; from latentsync.pipelines.lipsync_pipeline import LipsyncPipeline; r = AlignRestore(resolution=256, device='cpu', dtype=torch.float32); img = np.zeros((1920, 1080, 3), dtype=np.uint8); face = torch.zeros((3, 280, 210), dtype=torch.float32); aff = torch.tensor([[[1.0, 0.0, -100.0], [0.0, 1.0, -200.0]]], dtype=torch.float32); out = r.restore_img(img, face, aff, inplace=True); assert out.shape == (1920, 1080, 3) and out.dtype == np.uint8; print('V4_IMPORTS_AND_ROI_OK torch=', torch.__version__, 'ort=', onnxruntime.__version__, 'providers=', onnxruntime.get_available_providers())"
 
 EXPOSE 3000 8000
 

@@ -177,6 +177,34 @@ class WarmLatentSyncRunner:
             print(f"[warm_runner] {self._init_error}", flush=True)
             raise
 
+    def preload(self) -> dict:
+        """预热加载 UNet/VAE/Whisper 以及 ImageProcessor（InsightFace buffalo_l），让首单 0 加载等待。"""
+        t0 = time.time()
+        self._ensure_loaded()
+        ip_loaded = False
+        prev_cwd = os.getcwd()
+        os.chdir(str(LATENTSYNC_DIR))
+        try:
+            cfg = self._config
+            res = int(cfg.data.resolution)
+            mask_path = str(getattr(cfg.data, "mask_image_path", None) or "latentsync/utils/mask.png")
+            key = (res, mask_path)
+            cache = getattr(self._pipeline, "_ip_cache", None)
+            if cache is None:
+                cache = {}
+                self._pipeline._ip_cache = cache
+            if key not in cache:
+                from latentsync.utils.image_processor import ImageProcessor, load_fixed_mask  # type: ignore[import-not-found]
+                mask_img = load_fixed_mask(res, mask_path)
+                cache[key] = ImageProcessor(res, device="cuda", mask_image=mask_img)
+                ip_loaded = True
+            self._pipeline.image_processor = cache[key]
+        except Exception as exc:
+            print(f"[warm_runner] preload ImageProcessor warning: {exc}", flush=True)
+        finally:
+            os.chdir(prev_cwd)
+        return {"preloaded": True, "ip_loaded_now": ip_loaded, "preload_sec": round(time.time() - t0, 3)}
+
     def run(
         self,
         video_in: Path,
@@ -187,7 +215,10 @@ class WarmLatentSyncRunner:
         guidance: float,
         seed: int,
     ) -> dict:
+        t_load = time.time()
+        was_loaded = self._pipeline is not None
         self._ensure_loaded()
+        load_sec = 0.0 if was_loaded else round(time.time() - t_load, 3)
         import torch  # type: ignore[import-not-found]
         from accelerate.utils import set_seed  # type: ignore[import-not-found]
 
@@ -237,14 +268,30 @@ class WarmLatentSyncRunner:
 
         prev_cwd = os.getcwd()
         os.chdir(str(LATENTSYNC_DIR))
+        t_infer = time.time()
         try:
             self._pipeline(**call_kwargs)
         finally:
             os.chdir(prev_cwd)
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
+        infer_sec = round(time.time() - t_infer, 3)
 
-        return {"warm": True, "deepcache": self._dc_enabled}
+        ort_providers: list[str] = []
+        try:
+            import onnxruntime  # type: ignore[import-not-found]
+            ort_providers = list(onnxruntime.get_available_providers())
+        except Exception:
+            pass
+
+        return {
+            "warm": True,
+            "deepcache": self._dc_enabled,
+            "load_sec": load_sec,
+            "infer_sec": infer_sec,
+            "encoder_used": str(getattr(self._pipeline, "_last_encoder_used", "unknown")),
+            "ort_providers": ort_providers,
+        }
 
 
 _WARM_RUNNER = WarmLatentSyncRunner()
@@ -445,8 +492,9 @@ def _run_lipsync(payload: dict) -> dict:
             "guidance_scale": guidance,
             "seed": seed,
         }
-        if run_meta.get("warm_fallback_reason"):
-            result["warm_fallback_reason"] = run_meta["warm_fallback_reason"]
+        for k in ("load_sec", "infer_sec", "encoder_used", "ort_providers", "warm_fallback_reason"):
+            if k in run_meta and run_meta[k] is not None:
+                result[k] = run_meta[k]
 
         if output_upload_url:
             _upload_put(output_upload_url, video_out, "video/mp4")
@@ -509,7 +557,15 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path == "/api/warmup":
             ready, reason = _check_ready()
-            self._send_json(200 if ready else 503, {"ok": ready, "status": "healthy" if ready else "loading", "reason": reason})
+            resp_obj: dict = {"ok": ready, "status": "healthy" if ready else "loading", "reason": reason}
+            if ready and not MOCK_MODE and USE_WARM_RUNNER:
+                try:
+                    with _GPU_LOCK:
+                        resp_obj.update(_WARM_RUNNER.preload())
+                except Exception as exc:
+                    resp_obj["preload_warning"] = str(exc)[:240]
+                    print(f"[model_server] warmup preload warning: {resp_obj['preload_warning']}", flush=True)
+            self._send_json(200 if ready else 503, resp_obj)
             return
         if path != "/api/lipsync":
             self._send_json(404, {"ok": False, "error": f"not found: {path}"})
