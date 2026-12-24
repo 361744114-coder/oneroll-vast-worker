@@ -8,6 +8,7 @@ export WORKER_PORT="${WORKER_PORT:-3000}"
 export USE_PYWORKER="${USE_PYWORKER:-1}"
 export LATENTSYNC_DIR="${LATENTSYNC_DIR:-/opt/LatentSync}"
 export ONEROLL_VAST_MOCK="${ONEROLL_VAST_MOCK:-0}"
+export ONEROLL_WARM_RUNNER="${ONEROLL_WARM_RUNNER:-1}"
 export HF_HUB_ENABLE_HF_TRANSFER="${HF_HUB_ENABLE_HF_TRANSFER:-1}"
 
 # 前置 nvidia/*/lib 到 LD_LIBRARY_PATH，确保 onnxruntime-gpu 走 CUDAExecutionProvider（不退回 CPU）
@@ -19,15 +20,21 @@ fi
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 mkdir -p "$(dirname "$MODEL_LOG_FILE")"
 
-# 若非 Mock 且镜像内尚未缓存 LatentSync 1.5 权重，使用 hf_transfer 满速拉取（~10-35s）
-if [[ "$ONEROLL_VAST_MOCK" != "1" && ! -f "${LATENTSYNC_DIR}/checkpoints/latentsync_unet.pt" ]]; then
+# 预拉 LatentSync 1.5 主权重 + sd-vae-ft-mse 权重（hf_transfer 满速 ~15-35s，彻底消除首单现下 VAE 等待）
+if [[ "$ONEROLL_VAST_MOCK" != "1" ]]; then
   mkdir -p "${LATENTSYNC_DIR}/checkpoints"
-  HF_REPO="${LATENTSYNC_HF_REPO:-ByteDance/LatentSync-1.5}"
-  echo "[start_worker] downloading ${HF_REPO} checkpoints with hf_transfer ..."
-  python3 -c "from huggingface_hub import snapshot_download; snapshot_download(repo_id='${HF_REPO}', local_dir='${LATENTSYNC_DIR}/checkpoints', allow_patterns=['latentsync_unet.pt', 'whisper/*', 'config.json'])"
+  if [[ ! -f "${LATENTSYNC_DIR}/checkpoints/latentsync_unet.pt" ]]; then
+    HF_REPO="${LATENTSYNC_HF_REPO:-ByteDance/LatentSync-1.5}"
+    echo "[start_worker] downloading ${HF_REPO} checkpoints with hf_transfer ..."
+    python3 -c "from huggingface_hub import snapshot_download; snapshot_download(repo_id='${HF_REPO}', local_dir='${LATENTSYNC_DIR}/checkpoints', allow_patterns=['latentsync_unet.pt', 'whisper/*', 'config.json'])"
+  fi
+  if [[ ! -f "${LATENTSYNC_DIR}/checkpoints/sd-vae-ft-mse/config.json" ]]; then
+    echo "[start_worker] downloading stabilityai/sd-vae-ft-mse with hf_transfer ..."
+    python3 -c "from huggingface_hub import snapshot_download; snapshot_download(repo_id='stabilityai/sd-vae-ft-mse', local_dir='${LATENTSYNC_DIR}/checkpoints/sd-vae-ft-mse', allow_patterns=['config.json', 'diffusion_pytorch_model.safetensors'])"
+  fi
 fi
 
-echo "[start_worker] starting model_server.py on ${MODEL_SERVER_HOST}:${MODEL_SERVER_PORT} (mock=${ONEROLL_VAST_MOCK}) ..."
+echo "[start_worker] starting model_server.py on ${MODEL_SERVER_HOST}:${MODEL_SERVER_PORT} (mock=${ONEROLL_VAST_MOCK}, warm=${ONEROLL_WARM_RUNNER}) ..."
 python3 "${APP_DIR}/model_server.py" >> "$MODEL_LOG_FILE" 2>&1 &
 SERVER_PID=$!
 
